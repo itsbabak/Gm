@@ -17,6 +17,7 @@ permissions:
 env:
   ANDROID_HOME: /usr/local/lib/android/sdk
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+  GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs=-Xmx2560m"
 
 jobs:
   build:
@@ -33,15 +34,16 @@ jobs:
             ZIP_FILE=$(find . -maxdepth 4 -not -path '*/.*' -name "*.zip" | head -n 1)
             if [ -n "$ZIP_FILE" ]; then
               echo "Found ZIP: $ZIP_FILE"
+              rm -rf /tmp/extracted_src
               mkdir -p /tmp/extracted_src
               unzip -o "$ZIP_FILE" -d /tmp/extracted_src
               PROJECT_DIR=$(find /tmp/extracted_src -maxdepth 4 \( -name "settings.gradle.kts" -o -name "settings.gradle" \) -exec dirname {} \; | head -n 1)
               if [ -n "$PROJECT_DIR" ]; then
                 echo "Copying project from $PROJECT_DIR to repo root"
-                cp -rn "$PROJECT_DIR"/. .
+                cp -rf "$PROJECT_DIR"/. .
               else
                 echo "Copying extracted contents to repo root"
-                cp -rn /tmp/extracted_src/. .
+                cp -rf /tmp/extracted_src/. .
               fi
             fi
           fi
@@ -53,32 +55,46 @@ jobs:
           java-version: "17"
           distribution: "temurin"
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.7"
-
-      - name: Grant execute permission for gradlew (if present)
+      - name: Ensure Gradle Wrapper exists and is executable
         run: |
-          if [ -f "./gradlew" ]; then
-            chmod +x ./gradlew
+          if [ ! -f "./gradle/wrapper/gradle-wrapper.properties" ]; then
+            mkdir -p gradle/wrapper
+            cat > gradle/wrapper/gradle-wrapper.properties <<'EOF'
+distributionBase=GRADLE_USER_HOME
+distributionPath=wrapper/dists
+distributionUrl=https\://services.gradle.org/distributions/gradle-8.7-bin.zip
+networkTimeout=60000
+validateDistributionUrl=true
+zipStoreBase=GRADLE_USER_HOME
+zipStorePath=wrapper/dists
+EOF
           fi
+          if [ ! -f "./gradlew" ]; then
+            cat > gradlew <<'EOF'
+#!/usr/bin/env sh
+exec gradle "$@"
+EOF
+          fi
+          chmod +x ./gradlew
 
-      - name: Build Debug APK
+      - name: Build Debug & Release APK with retry
         run: |
-          if [ -f "./gradlew" ]; then
-            ./gradlew assembleDebug --stacktrace
-          else
-            gradle assembleDebug --stacktrace
-          fi
-
-      - name: Build Unsigned Release APK
-        run: |
-          if [ -f "./gradlew" ]; then
-            ./gradlew assembleRelease --stacktrace
-          else
-            gradle assembleRelease --stacktrace
-          fi
+          set -e
+          ATTEMPT=1
+          MAX_ATTEMPTS=3
+          until [ "$ATTEMPT" -gt "$MAX_ATTEMPTS" ]; do
+            echo "Build attempt $ATTEMPT of $MAX_ATTEMPTS..."
+            if ./gradlew assembleDebug assembleRelease --no-daemon --stacktrace; then
+              echo "Build succeeded!"
+              break
+            fi
+            if [ "$ATTEMPT" -eq "$MAX_ATTEMPTS" ]; then
+              exit 1
+            fi
+            ATTEMPT=$((ATTEMPT + 1))
+            echo "Rate limit or transient error occurred. Waiting 20s before retry..."
+            sleep 20
+          done
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
