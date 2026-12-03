@@ -59,40 +59,46 @@ jobs:
         run: |
           if [ ! -f "./gradle/wrapper/gradle-wrapper.properties" ]; then
             mkdir -p gradle/wrapper
-            cat > gradle/wrapper/gradle-wrapper.properties <<'EOF'
-distributionBase=GRADLE_USER_HOME
-distributionPath=wrapper/dists
-distributionUrl=https\://services.gradle.org/distributions/gradle-8.7-bin.zip
-networkTimeout=60000
-validateDistributionUrl=true
-zipStoreBase=GRADLE_USER_HOME
-zipStorePath=wrapper/dists
-EOF
+            printf 'distributionBase=GRADLE_USER_HOME\ndistributionPath=wrapper/dists\ndistributionUrl=https\\://services.gradle.org/distributions/gradle-8.7-bin.zip\nnetworkTimeout=60000\nvalidateDistributionUrl=true\nzipStoreBase=GRADLE_USER_HOME\nzipStorePath=wrapper/dists\n' > gradle/wrapper/gradle-wrapper.properties
           fi
           if [ ! -f "./gradlew" ]; then
-            cat > gradlew <<'EOF'
-#!/usr/bin/env sh
-exec gradle "$@"
-EOF
+            printf '#!/usr/bin/env sh\nexec gradle "$@"\n' > gradlew
           fi
           chmod +x ./gradlew
 
-      - name: Build Debug & Release APK with retry
+      - name: Build Debug APK
         run: |
           set -e
           ATTEMPT=1
           MAX_ATTEMPTS=3
           until [ "$ATTEMPT" -gt "$MAX_ATTEMPTS" ]; do
-            echo "Build attempt $ATTEMPT of $MAX_ATTEMPTS..."
-            if ./gradlew assembleDebug assembleRelease --no-daemon --stacktrace; then
-              echo "Build succeeded!"
+            echo "Debug build attempt $ATTEMPT of $MAX_ATTEMPTS..."
+            if ./gradlew assembleDebug --no-daemon --stacktrace; then
+              echo "Debug APK built successfully!"
               break
             fi
             if [ "$ATTEMPT" -eq "$MAX_ATTEMPTS" ]; then
               exit 1
             fi
             ATTEMPT=$((ATTEMPT + 1))
-            echo "Rate limit or transient error occurred. Waiting 20s before retry..."
+            sleep 20
+          done
+
+      - name: Build Unsigned Release APK
+        run: |
+          set -e
+          ATTEMPT=1
+          MAX_ATTEMPTS=3
+          until [ "$ATTEMPT" -gt "$MAX_ATTEMPTS" ]; do
+            echo "Release build attempt $ATTEMPT of $MAX_ATTEMPTS..."
+            if ./gradlew assembleRelease --no-daemon --stacktrace; then
+              echo "Release APK built successfully!"
+              break
+            fi
+            if [ "$ATTEMPT" -eq "$MAX_ATTEMPTS" ]; then
+              exit 1
+            fi
+            ATTEMPT=$((ATTEMPT + 1))
             sleep 20
           done
 
